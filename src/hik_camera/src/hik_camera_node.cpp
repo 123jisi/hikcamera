@@ -8,6 +8,7 @@
 #include "sensor_msgs/image_encodings.h"
 #include "std_msgs/Header.h"
 #include <XmlRpcValue.h>
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <sstream>
@@ -29,6 +30,7 @@ public:
     {
         pnh_.param<std::string>("serial_number", serial_number_, "");
         pnh_.param<std::string>("frame_id", frame_id_, "camera_optical_frame");
+        pnh_.param<std::string>("resolution", resolution_, "current");
 
         ROS_INFO("Starting HIKROBOT camera driver");
         int nRet;
@@ -50,6 +52,7 @@ public:
         }
 
         configureCamera();
+        configureResolution();
 
         image_pub_ = nh_.advertise<sensor_msgs::Image>("image_raw", 4);
         info_pub_ = nh_.advertise<sensor_msgs::CameraInfo>("camera_info", 4);
@@ -115,6 +118,155 @@ public:
     }
 
 private:
+    struct ResolutionPreset
+    {
+        bool use_camera_maximum;
+        int64_t width;
+        int64_t height;
+    };
+
+    static ResolutionPreset parseResolutionPreset(const std::string& preset)
+    {
+        if (preset == "full")
+        {
+            return {true, 0, 0};
+        }
+        if (preset == "1080p")
+        {
+            return {false, 1920, 1080};
+        }
+        if (preset == "720p")
+        {
+            return {false, 1280, 720};
+        }
+        if (preset == "vga")
+        {
+            return {false, 640, 480};
+        }
+
+        throw std::runtime_error(
+            "unsupported ~resolution [" + preset +
+            "]; expected current, full, 1080p, 720p, or vga");
+    }
+
+    MVCC_INTVALUE_EX getIntegerNode(const char* name)
+    {
+        MVCC_INTVALUE_EX value;
+        std::memset(&value, 0, sizeof(value));
+        const int result = camera_.GetIntValue(name, &value);
+        if (result != MV_OK)
+        {
+            std::ostringstream message;
+            message << "could not read camera node [" << name
+                    << "] (MVS error 0x" << std::hex << result << ")";
+            throw std::runtime_error(message.str());
+        }
+        return value;
+    }
+
+    void setIntegerNode(const char* name, int64_t value)
+    {
+        const int result = camera_.SetIntValue(name, value);
+        if (result != MV_OK)
+        {
+            std::ostringstream message;
+            message << "could not set camera node [" << name << "] to "
+                    << std::dec << value << " (MVS error 0x"
+                    << std::hex << result << ")";
+            throw std::runtime_error(message.str());
+        }
+    }
+
+    static void validateIntegerNodeValue(const char* name,
+                                         int64_t value,
+                                         const MVCC_INTVALUE_EX& limits)
+    {
+        const int64_t minimum = static_cast<int64_t>(limits.nMin);
+        const int64_t maximum = static_cast<int64_t>(limits.nMax);
+        const int64_t increment = limits.nInc > 0
+                                      ? static_cast<int64_t>(limits.nInc)
+                                      : 1;
+        if (value < minimum || value > maximum ||
+            (value - minimum) % increment != 0)
+        {
+            std::ostringstream message;
+            message << "requested " << name << " " << value
+                    << " is unsupported; camera range is [" << minimum
+                    << ", " << maximum << "] with increment " << increment;
+            throw std::runtime_error(message.str());
+        }
+    }
+
+    static int64_t centeredOffset(int64_t full_size,
+                                  int64_t roi_size,
+                                  const MVCC_INTVALUE_EX& limits)
+    {
+        const int64_t minimum = static_cast<int64_t>(limits.nMin);
+        const int64_t maximum = static_cast<int64_t>(limits.nMax);
+        const int64_t increment = limits.nInc > 0
+                                      ? static_cast<int64_t>(limits.nInc)
+                                      : 1;
+        const int64_t requested = (full_size - roi_size) / 2;
+        const int64_t aligned = minimum +
+            ((requested - minimum) / increment) * increment;
+        return std::max(minimum, std::min(aligned, maximum));
+    }
+
+    void configureResolution()
+    {
+        if (resolution_ == "current")
+        {
+            ROS_INFO("Resolution preset is [current]; keeping camera/YAML ROI settings");
+            return;
+        }
+
+        // Parse before writing anything so an invalid preset cannot alter camera state.
+        const ResolutionPreset preset = parseResolutionPreset(resolution_);
+
+        // A persisted non-zero offset can prevent Width/Height from being enlarged.
+        // Reset the ROI origin first, while acquisition is still stopped.
+        const MVCC_INTVALUE_EX offset_x_before = getIntegerNode("OffsetX");
+        const MVCC_INTVALUE_EX offset_y_before = getIntegerNode("OffsetY");
+        setIntegerNode("OffsetX", static_cast<int64_t>(offset_x_before.nMin));
+        setIntegerNode("OffsetY", static_cast<int64_t>(offset_y_before.nMin));
+
+        const MVCC_INTVALUE_EX width_limits = getIntegerNode("Width");
+        const MVCC_INTVALUE_EX height_limits = getIntegerNode("Height");
+        const int64_t full_width = static_cast<int64_t>(width_limits.nMax);
+        const int64_t full_height = static_cast<int64_t>(height_limits.nMax);
+        const int64_t width = preset.use_camera_maximum ? full_width : preset.width;
+        const int64_t height = preset.use_camera_maximum ? full_height : preset.height;
+
+        validateIntegerNodeValue("Width", width, width_limits);
+        validateIntegerNodeValue("Height", height, height_limits);
+        setIntegerNode("Width", width);
+        setIntegerNode("Height", height);
+
+        // Smaller presets are sensor ROIs. Center them instead of cropping from
+        // the upper-left corner, respecting the camera-reported offset increments.
+        const MVCC_INTVALUE_EX offset_x_limits = getIntegerNode("OffsetX");
+        const MVCC_INTVALUE_EX offset_y_limits = getIntegerNode("OffsetY");
+        const int64_t offset_x = centeredOffset(full_width, width, offset_x_limits);
+        const int64_t offset_y = centeredOffset(full_height, height, offset_y_limits);
+        setIntegerNode("OffsetX", offset_x);
+        setIntegerNode("OffsetY", offset_y);
+
+        const MVCC_INTVALUE_EX actual_width = getIntegerNode("Width");
+        const MVCC_INTVALUE_EX actual_height = getIntegerNode("Height");
+        if (static_cast<int64_t>(actual_width.nCurValue) != width ||
+            static_cast<int64_t>(actual_height.nCurValue) != height)
+        {
+            throw std::runtime_error("camera did not retain the requested resolution");
+        }
+
+        ROS_INFO("Resolution preset [%s]: %lldx%lld, centered ROI offset (%lld, %lld)",
+                 resolution_.c_str(),
+                 static_cast<long long>(width),
+                 static_cast<long long>(height),
+                 static_cast<long long>(offset_x),
+                 static_cast<long long>(offset_y));
+    }
+
     static std::string parameterValueToString(const XmlRpc::XmlRpcValue& value)
     {
         std::ostringstream output;
@@ -520,6 +672,7 @@ private:
 
     string serial_number_;
     string frame_id_;
+    string resolution_;
     uint32_t seq_;
 };
 
