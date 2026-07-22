@@ -1,0 +1,16 @@
+<launch>
+  <arg name="camera_name" default="industrial_camera" />
+  <arg name="serial_number" default="" />
+  <arg name="frame_id" default="industrial_camera_optical_frame" />
+  <arg name="config_file" default="$(find hik_camera)/config/camera.yaml" />
+  <arg name="respawn" default="false" />
+
+  <group ns="$(arg camera_name)">
+    <node pkg="hik_camera" type="hik_camera_node" name="driver"
+          output="screen" respawn="$(arg respawn)">
+      <rosparam command="load" file="$(arg config_file)" />
+      <param name="serial_number" value="$(arg serial_number)" />
+      <param name="frame_id" value="$(arg frame_id)" />
+    </node>
+  </group>
+</launch>

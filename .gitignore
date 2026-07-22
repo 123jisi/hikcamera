@@ -1,0 +1,14 @@
+/build/
+/devel/
+/install/
+/.agents/
+/.codex/
+/legacy/
+/HANDOFF.md
+/.catkin_tools/
+__pycache__/
+*.py[cod]
+*.swp
+*.log
+/picture/
+*.raw
