@@ -56,6 +56,28 @@ roslaunch hik_camera camera.launch
 roslaunch hik_camera camera.launch serial_number:=DA1234567
 ```
 
+启动时可以选择分辨率档位：
+
+```bash
+roslaunch hik_camera camera.launch resolution:=1080p
+```
+
+可用档位如下：
+
+| `resolution` | 输出尺寸 | 说明 |
+| --- | --- | --- |
+| `current` | 不修改 | 默认值；保持相机当前设置或 `camera.yaml` 中的 ROI，兼容原有启动行为 |
+| `full` | 相机最大尺寸 | 运行时读取相机的 `Width/Height` 最大值；MV-CS050-10GC 为 2448×2048 |
+| `1080p` | 1920×1080 | 居中 ROI |
+| `720p` | 1280×720 | 居中 ROI |
+| `vga` | 640×480 | 居中 ROI |
+
+低于最大尺寸的档位通过相机的 ROI 功能裁剪传感器中央区域，不会缩放整幅画面，因此
+视野会变小。驱动会在开始取流前读取相机报告的范围和步进并校验档位；若当前型号不
+支持所选尺寸，节点会给出错误并停止，不会悄悄使用错误分辨率。显式 `resolution`
+档位在 `camera.yaml` 加载后应用，因此会覆盖其中的 `Width`、`Height`、`OffsetX` 和
+`OffsetY`；使用默认的 `current` 则不会覆盖。
+
 也可以修改命名空间和 TF frame：
 
 ```bash

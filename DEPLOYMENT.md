@@ -48,6 +48,16 @@ rosrun hik_camera industry_camera_preview
 roslaunch hik_camera camera.launch
 ```
 
+需要在启动时指定分辨率时，可传入 `resolution` 档位：
+
+```bash
+roslaunch hik_camera camera.launch resolution:=1080p
+```
+
+支持 `current`（默认，不修改）、`full`（相机最大尺寸）、`1080p`（1920×1080）、
+`720p`（1280×720）和 `vga`（640×480）。除 `current` 外均在停止取流阶段设置相机
+ROI；小尺寸是居中裁剪而非缩放，所选档位不符合相机范围或步进时节点会停止并报错。
+
 默认 ROS 接口：
 
 | 类型 | 名称 |
