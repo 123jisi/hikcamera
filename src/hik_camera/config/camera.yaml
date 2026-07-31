@@ -1,12 +1,31 @@
+# # 参数按顺序写入相机。名称和值必须是相机 GenICam 节点支持的内容。
+# # 不同型号支持的节点和取值范围不同，建议先用 MVS 客户端确认。
+# camera_parameters:
+#   - {name: TriggerMode, value: "Off"}
+#   - {name: PixelFormat, value: "Mono8"}
+#   - {name: ExposureAuto, value: "Off"}
+#   - {name: ExposureTime, value: 1000.0}
+#   - {name: GainAuto, value: "Off"}
+#   - {name: Gain, value: 0.0}
+
+# # 可按相机能力取消注释或继续添加：
+# #  - {name: Width, value: 1920}
+# #  - {name: Height, value: 1080}
+# #  - {name: AcquisitionFrameRateEnable, value: true}
+# #  - {name: AcquisitionFrameRate, value: 20.0}
+
+
+
+
 # 参数按顺序写入相机。名称和值必须是相机 GenICam 节点支持的内容。
 # 不同型号支持的节点和取值范围不同，建议先用 MVS 客户端确认。
 camera_parameters:
   - {name: TriggerMode, value: "Off"}
-  - {name: PixelFormat, value: "Mono8"}
-  - {name: ExposureAuto, value: "Off"}
-  - {name: ExposureTime, value: 1000.0}
-  - {name: GainAuto, value: "Off"}
-  - {name: Gain, value: 0.0}
+  - {name: PixelFormat, value: "BayerRG8"}
+  - {name: ExposureAuto, value: "Continuous"}
+  # - {name: ExposureTime, value: 1000.0}  # 自动曝光下不可写
+  - {name: GainAuto, value: "Continuous"}
+  # - {name: Gain, value: 0.0}            # 自动增益下不可写
 
 # 可按相机能力取消注释或继续添加：
 #  - {name: Width, value: 1920}
