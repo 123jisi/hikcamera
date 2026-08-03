@@ -144,9 +144,13 @@ public:
     /**
      * @brief 连接设备
      * @param chSerialNumber 相机序列号，nullptr表示连接第一个设备
+     * @param chDeviceIp GigE 相机固定 IP；与 chHostIp 同时提供时跳过全局枚举
+     * @param chHostIp 与相机同网段的本机网口 IP
      * @return 成功返回MV_OK，失败返回错误码
      */
-    int open(const char* chSerialNumber = nullptr);
+    int open(const char* chSerialNumber = nullptr,
+             const char* chDeviceIp = nullptr,
+             const char* chHostIp = nullptr);
 
     /**
      * @brief 开始取流
@@ -401,6 +405,13 @@ public:
 
 private:
     // 内部辅助函数
+    /**
+     * @brief 不经过全局网卡枚举，按固定 IP 直接打开 GigE 相机
+     */
+    int openByIp(const char* chSerialNumber,
+                 const char* chDeviceIp,
+                 const char* chHostIp);
+
     /**
      * @brief 设备信息处理
      * @param pstMVDevInfo 设备信息

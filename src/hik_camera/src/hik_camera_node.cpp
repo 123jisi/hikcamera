@@ -29,12 +29,27 @@ public:
     HikCameraNode() : nh_(), pnh_("~"), camera_(), seq_(0)
     {
         pnh_.param<std::string>("serial_number", serial_number_, "");
+        pnh_.param<std::string>("device_ip", device_ip_, "");
+        pnh_.param<std::string>("host_ip", host_ip_, "");
         pnh_.param<std::string>("frame_id", frame_id_, "camera_optical_frame");
         pnh_.param<std::string>("resolution", resolution_, "current");
 
         ROS_INFO("Starting HIKROBOT camera driver");
         int nRet;
-        if (serial_number_.empty())
+        if (!device_ip_.empty() || !host_ip_.empty())
+        {
+            if (device_ip_.empty() || host_ip_.empty())
+            {
+                throw std::runtime_error(
+                    "both ~device_ip and ~host_ip are required for direct GigE connection");
+            }
+
+            ROS_INFO("Opening GigE camera directly: device IP [%s], host IP [%s]",
+                     device_ip_.c_str(), host_ip_.c_str());
+            nRet = camera_.open(serial_number_.empty() ? nullptr : serial_number_.c_str(),
+                                device_ip_.c_str(), host_ip_.c_str());
+        }
+        else if (serial_number_.empty())
         {
             ROS_INFO("No serial number specified; opening the first detected camera");
             nRet = camera_.open();
@@ -671,6 +686,8 @@ private:
     std::unique_ptr<CameraParameterServiceManager> parameter_service_manager_;
 
     string serial_number_;
+    string device_ip_;
+    string host_ip_;
     string frame_id_;
     string resolution_;
     uint32_t seq_;

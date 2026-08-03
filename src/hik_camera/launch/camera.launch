@@ -1,6 +1,10 @@
 <launch>
   <arg name="camera_name" default="industrial_camera" />
   <arg name="serial_number" default="" />
+  <arg name="device_ip" default="192.168.1.100"
+       doc="Fixed GigE camera IP. Set both device_ip and host_ip empty to use discovery." />
+  <arg name="host_ip" default="192.168.1.102"
+       doc="Host interface IP on the camera subnet for direct GigE connection." />
   <arg name="frame_id" default="industrial_camera_optical_frame" />
   <arg name="resolution" default="current"
        doc="Resolution preset: current, full, 1080p, 720p, or vga" />
@@ -12,6 +16,8 @@
           output="screen" respawn="$(arg respawn)">
       <rosparam command="load" file="$(arg config_file)" />
       <param name="serial_number" value="$(arg serial_number)" />
+      <param name="device_ip" value="$(arg device_ip)" />
+      <param name="host_ip" value="$(arg host_ip)" />
       <param name="frame_id" value="$(arg frame_id)" />
       <param name="resolution" value="$(arg resolution)" />
     </node>

@@ -40,6 +40,40 @@ ROS_WARN("[%s] " format, __FUNCTION__, ##__VA_ARGS__)
 #define CAMERA_LOG_ERROR(format, ...) \
 ROS_ERROR("[%s:%d] " format, __FUNCTION__, __LINE__, ##__VA_ARGS__)
 
+namespace
+{
+bool parseIpv4Address(const char* text, unsigned int* address)
+{
+    if (text == nullptr || address == nullptr)
+    {
+        return false;
+    }
+
+    unsigned int octets[4] = {0, 0, 0, 0};
+    char trailing = '\0';
+    if (std::sscanf(text, "%u.%u.%u.%u%c",
+                    &octets[0], &octets[1], &octets[2], &octets[3],
+                    &trailing) != 4)
+    {
+        return false;
+    }
+
+    for (unsigned int octet : octets)
+    {
+        if (octet > 255)
+        {
+            return false;
+        }
+    }
+
+    *address = (octets[0] << 24) |
+               (octets[1] << 16) |
+               (octets[2] << 8) |
+               octets[3];
+    return true;
+}
+}
+
     
 void  HikCamera::DeviceInfoProc(MV_CC_DEVICE_INFO* pstMVDevInfo, unsigned int nOperation)
 {
@@ -294,7 +328,9 @@ int HikCamera::initialize()
     return MV_OK;
 }
 
-int HikCamera::open(const char* chSerialNumber)
+int HikCamera::open(const char* chSerialNumber,
+                    const char* chDeviceIp,
+                    const char* chHostIp)
 {
     CAMERA_LOG_INFO("Opening camera device");
        
@@ -302,6 +338,18 @@ int HikCamera::open(const char* chSerialNumber)
     if (handle_ != nullptr) {
         CAMERA_LOG_WARN("Camera already opened");
         return MV_OK;
+    }
+
+    const bool hasDeviceIp = chDeviceIp != nullptr && chDeviceIp[0] != '\0';
+    const bool hasHostIp = chHostIp != nullptr && chHostIp[0] != '\0';
+    if (hasDeviceIp || hasHostIp)
+    {
+        if (!hasDeviceIp || !hasHostIp)
+        {
+            CAMERA_LOG_ERROR("Both device IP and host IP are required for direct GigE connection");
+            return MV_E_PARAMETER;
+        }
+        return openByIp(chSerialNumber, chDeviceIp, chHostIp);
     }
 
     // 枚举设备
@@ -404,6 +452,105 @@ int HikCamera::open(const char* chSerialNumber)
     CAMERA_LOG_INFO("Successfully opened device index [%d] with serial number [%s]", 
                    nChoiceIndex, serial_number_.c_str());
     
+    return MV_OK;
+}
+
+int HikCamera::openByIp(const char* chSerialNumber,
+                        const char* chDeviceIp,
+                        const char* chHostIp)
+{
+    unsigned int deviceIp = 0;
+    unsigned int hostIp = 0;
+    if (!parseIpv4Address(chDeviceIp, &deviceIp) ||
+        !parseIpv4Address(chHostIp, &hostIp))
+    {
+        CAMERA_LOG_ERROR("Invalid direct GigE address: device [%s], host [%s]",
+                         chDeviceIp, chHostIp);
+        return MV_E_PARAMETER;
+    }
+
+    MV_CC_DEVICE_INFO deviceInfo;
+    std::memset(&deviceInfo, 0, sizeof(deviceInfo));
+    deviceInfo.nTLayerType = MV_GIGE_DEVICE;
+    deviceInfo.SpecialInfo.stGigEInfo.nCurrentIp = deviceIp;
+    deviceInfo.SpecialInfo.stGigEInfo.nNetExport = hostIp;
+
+    CAMERA_LOG_INFO("Opening GigE camera directly without enumeration: device [%s], host [%s]",
+                    chDeviceIp, chHostIp);
+
+    int nRet = MV_CC_CreateHandle(&handle_, &deviceInfo);
+    if (MV_OK != nRet)
+    {
+        CAMERA_LOG_ERROR("MV_CC_CreateHandle for direct GigE connection failed, error code: 0x%x", nRet);
+        handle_ = nullptr;
+        return nRet;
+    }
+
+    nRet = MV_CC_OpenDevice(handle_);
+    if (MV_OK != nRet)
+    {
+        CAMERA_LOG_ERROR("MV_CC_OpenDevice for direct GigE connection failed, error code: 0x%x", nRet);
+        MV_CC_DestroyHandle(handle_);
+        handle_ = nullptr;
+        return nRet;
+    }
+
+    MV_CC_DEVICE_INFO openedDeviceInfo;
+    std::memset(&openedDeviceInfo, 0, sizeof(openedDeviceInfo));
+    nRet = MV_CC_GetDeviceInfo(handle_, &openedDeviceInfo);
+    if (MV_OK != nRet)
+    {
+        CAMERA_LOG_WARN("MV_CC_GetDeviceInfo failed after direct open, error code: 0x%x", nRet);
+        serial_number_.clear();
+    }
+    else
+    {
+        DeviceInfoProc(&openedDeviceInfo, OPERATION_PRINT);
+        DeviceInfoProc(&openedDeviceInfo, OPERATION_UPDATE_SERIAL);
+
+        if (chSerialNumber != nullptr && chSerialNumber[0] != '\0' &&
+            serial_number_ != chSerialNumber)
+        {
+            CAMERA_LOG_ERROR("Camera at [%s] has serial [%s], expected [%s]",
+                             chDeviceIp, serial_number_.c_str(), chSerialNumber);
+            MV_CC_CloseDevice(handle_);
+            MV_CC_DestroyHandle(handle_);
+            handle_ = nullptr;
+            serial_number_.clear();
+            return MV_E_PARAMETER;
+        }
+    }
+
+    nRet = MV_CC_SetImageNodeNum(handle_, DEFAULT_QUEUE_SIZE);
+    if (MV_OK != nRet)
+    {
+        CAMERA_LOG_WARN("Set Image Node Num failed, error code: 0x%x", nRet);
+    }
+    else
+    {
+        CAMERA_LOG_INFO("Set Image Node Num [%d] success", DEFAULT_QUEUE_SIZE);
+    }
+
+    const int packetSize = MV_CC_GetOptimalPacketSize(handle_);
+    if (packetSize > 0)
+    {
+        nRet = MV_CC_SetIntValueEx(handle_, "GevSCPSPacketSize", packetSize);
+        if (MV_OK != nRet)
+        {
+            CAMERA_LOG_WARN("Set Packet Size failed, error code: 0x%x", nRet);
+        }
+        else
+        {
+            CAMERA_LOG_INFO("Set optimal packet size to %d", packetSize);
+        }
+    }
+    else
+    {
+        CAMERA_LOG_WARN("Get optimal packet size failed, return code: %d", packetSize);
+    }
+
+    CAMERA_LOG_INFO("Successfully opened GigE camera at [%s] with serial number [%s]",
+                    chDeviceIp, serial_number_.c_str());
     return MV_OK;
 }
 
